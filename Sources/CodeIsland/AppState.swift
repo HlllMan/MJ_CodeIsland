@@ -956,6 +956,7 @@ final class AppState {
         extractMetadata(into: &sessions, sessionId: sessionId, event: event)
         tryMonitorSession(sessionId)
 
+        let isClaude = Self.isClaudeQuestion(event)
         var askItems: [AskUserQuestionItem] = []
         if let questions = event.toolInput?["questions"] as? [[String: Any]] {
             var usedAnswerKeys = Set<String>()
@@ -978,7 +979,9 @@ final class AppState {
                     header: header
                 )
                 let trimmedHeader = header?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let baseKey = (trimmedHeader?.isEmpty == false ? trimmedHeader : nil) ?? "answer_\(index + 1)"
+                // Claude joins each answer back to its original question by exact text.
+                let legacyKey = (trimmedHeader?.isEmpty == false ? trimmedHeader : nil) ?? "answer_\(index + 1)"
+                let baseKey = isClaude ? questionText : legacyKey
                 var answerKey = baseKey
                 if usedAnswerKeys.contains(answerKey) {
                     var suffix = 2
@@ -992,7 +995,7 @@ final class AppState {
             }
         }
 
-        if askItems.isEmpty {
+        if askItems.isEmpty && !isClaude {
             let questionText = event.toolInput?["question"] as? String ?? "Question"
             var options: [String]?
             if let stringOpts = event.toolInput?["options"] as? [String] {
@@ -1007,16 +1010,8 @@ final class AppState {
         }
 
         guard !askItems.isEmpty else {
-            let obj: [String: Any] = [
-                "hookSpecificOutput": [
-                    "hookEventName": "PermissionRequest",
-                    "decision": [
-                        "behavior": "allow",
-                        "updatedInput": ["answers": [:] as [String: String]]
-                    ] as [String: Any]
-                ] as [String: Any]
-            ]
-            let responseData = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+            // Claude can present its native picker when there is no usable question.
+            let responseData = isClaude ? Data("{}".utf8) : Self.questionPermissionResponse(event: event, answers: [:])
             continuation.resume(returning: responseData)
             sessions[sessionId]?.status = .processing
             refreshDerivedState()
@@ -1049,6 +1044,20 @@ final class AppState {
         refreshDerivedState()
     }
 
+    private static func isClaudeQuestion(_ event: HookEvent) -> Bool {
+        let source = event.rawJSON["_source"] as? String
+        return source == nil || SessionSnapshot.normalizedSupportedSource(source) == "claude"
+    }
+
+    private static func questionPermissionResponse(event: HookEvent, answers: [String: String]) -> Data {
+        // Claude validates updatedInput as a full replacement for tool_input.
+        var input = isClaudeQuestion(event) ? event.toolInput ?? [:] : [:]
+        input["answers"] = answers
+        let decision: [String: Any] = ["behavior": "allow", "updatedInput": input]
+        let output: [String: Any] = ["hookEventName": "PermissionRequest", "decision": decision]
+        return (try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": output])) ?? Data("{}".utf8)
+    }
+
     func answerQuestion(_ answer: String) {
         guard !questionQueue.isEmpty else { return }
         // AskUserQuestion uses batch wizard — direct single answers are not processed
@@ -1058,19 +1067,8 @@ final class AppState {
         let pending = questionQueue.removeFirst()
         let responseData: Data
         if pending.isFromPermission {
-            let answerKey = pending.question.header ?? "answer"
-            let obj: [String: Any] = [
-                "hookSpecificOutput": [
-                    "hookEventName": "PermissionRequest",
-                    "decision": [
-                        "behavior": "allow",
-                        "updatedInput": [
-                            "answers": [answerKey: answer]
-                        ]
-                    ] as [String: Any]
-                ] as [String: Any]
-            ]
-            responseData = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+            let answerKey = Self.isClaudeQuestion(pending.event) ? pending.question.question : pending.question.header ?? "answer"
+            responseData = Self.questionPermissionResponse(event: pending.event, answers: [answerKey: answer])
         } else {
             let obj: [String: Any] = [
                 "hookSpecificOutput": [
@@ -1102,21 +1100,10 @@ final class AppState {
                     }
                 }
             } else {
-                let answerKey = pending.question.header ?? "answer"
+                let answerKey = Self.isClaudeQuestion(pending.event) ? pending.question.question : pending.question.header ?? "answer"
                 answersDict[answerKey] = answers.first?.answer ?? ""
             }
-            let obj: [String: Any] = [
-                "hookSpecificOutput": [
-                    "hookEventName": "PermissionRequest",
-                    "decision": [
-                        "behavior": "allow",
-                        "updatedInput": [
-                            "answers": answersDict
-                        ]
-                    ] as [String: Any]
-                ] as [String: Any]
-            ]
-            responseData = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+            responseData = Self.questionPermissionResponse(event: pending.event, answers: answersDict)
         } else {
             let obj: [String: Any] = [
                 "hookSpecificOutput": [
