@@ -10,6 +10,8 @@
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.codeisland.app</string>
+	<key>CIForkBuild</key>
+	<true/>
 	<key>CFBundleName</key>
 	<string>CodeIsland</string>
 	<key>CFBundlePackageType</key>

@@ -29,6 +29,12 @@ final class UpdateChecker: ObservableObject {
     }
 
     func checkForUpdates() {
+        // A build made from source (see Info.plist CIForkBuild) must not offer
+        // the upstream DMG: installing it would replace the local changes.
+        if Bundle.main.object(forInfoDictionaryKey: "CIForkBuild") as? Bool == true {
+            state = .upToDate
+            return
+        }
         guard !isChecking else { return }
         if currentVersion == AppVersion.fallback && Bundle.main.bundleIdentifier == nil { return }
         isChecking = true

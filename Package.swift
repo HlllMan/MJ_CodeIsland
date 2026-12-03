@@ -22,15 +22,14 @@ let package = Package(
             dependencies: ["CodeIslandCore"],
             path: "Sources/CodeIslandBridge"
         ),
+        // The XCTest suites need Xcode's XCTest module, which the
+        // command-line tools do not ship. The fork's own tests use Swift
+        // Testing instead and run with `swift test` on CLT alone. Restore the
+        // two XCTest targets above when building with Xcode.
         .testTarget(
-            name: "CodeIslandCoreTests",
-            dependencies: ["CodeIslandCore"],
-            path: "Tests/CodeIslandCoreTests"
-        ),
-        .testTarget(
-            name: "CodeIslandTests",
+            name: "CodeIslandFocusTests",
             dependencies: ["CodeIsland"],
-            path: "Tests/CodeIslandTests"
+            path: "Tests/CodeIslandFocusTests"
         ),
     ]
 )

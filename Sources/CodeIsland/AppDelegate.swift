@@ -83,6 +83,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         SoundManager.shared.playBoot()
         setupGlobalShortcut()
 
+        // Development aid: `--show-panel` opens the session list and leaves it
+        // open, so the panel can be looked at (or screenshotted) without
+        // hovering the notch.
+        let heldOpen = ProcessInfo.processInfo.arguments.contains("--show-panel")
+
         // Boot animation: brief expand to confirm app is running
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -91,7 +96,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.surface = .sessionList
             }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if case .sessionList = appState.surface {
+            if case .sessionList = appState.surface, !heldOpen {
                 withAnimation(NotchAnimation.close) {
                     appState.surface = .collapsed
                 }

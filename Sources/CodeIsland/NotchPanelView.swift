@@ -292,6 +292,8 @@ private struct CompactLeftWing: View {
     let hasNotch: Bool
     let showToolStatus: Bool
     @AppStorage(SettingsKey.sessionGroupingMode) private var groupingMode = SettingsDefaults.sessionGroupingMode
+    /// The focus page's store, shared with the list that draws the page.
+    @State private var focusStore = FocusStore.shared
 
     private var displaySession: SessionSnapshot? {
         let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
@@ -308,30 +310,7 @@ private struct CompactLeftWing: View {
         HStack(spacing: 6) {
             if expanded {
                 AppLogoView(size: 36, showBackground: false)
-                if appState.sessions.count > 1 {
-                    HStack(spacing: 1) {
-                        ForEach([("all", "ALL"), ("status", "STA"), ("cli", "CLI")], id: \.0) { tag, label in
-                            let selected = groupingMode == tag
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.15)) { groupingMode = tag }
-                            } label: {
-                                PixelText(
-                                    text: label,
-                                    color: selected ? Color(red: 0.3, green: 0.85, blue: 0.4) : .white.opacity(0.3),
-                                    pixelSize: 1.3
-                                )
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Rectangle().fill(selected ? .white.opacity(0.1) : .clear)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .background(Rectangle().fill(.white.opacity(0.05)))
-                    .overlay(Rectangle().stroke(.white.opacity(0.1), lineWidth: 1))
-                }
+                GroupingTabs(mode: $groupingMode, focusStore: focusStore)
             } else {
                 MascotView(source: displaySource, status: displayStatus, size: mascotSize)
                     .id(displaySource)
@@ -1391,16 +1370,147 @@ private struct PixelButton: View {
 
 // MARK: - Session List
 
+/// The expanded header's grouping tabs. Always drawn, even with one session:
+/// the Focus tab is where sessions get focused, so it can't wait for a
+/// second session to appear.
+private struct GroupingTabs: View {
+    @Binding var mode: String
+    var focusStore: FocusStore
+
+    static let all = [
+        ("all", "ALL"),
+        ("status", "STA"),
+        ("cli", "CLI"),
+        (GroupingMode.focus, FocusTabLayout.shortLabel),
+    ]
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(Self.all, id: \.0) { tag, label in
+                let selected = mode == tag
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { mode = tag }
+                } label: {
+                    PixelText(
+                        text: label,
+                        color: selected ? Color(red: 0.3, green: 0.85, blue: 0.4) : .white.opacity(0.3),
+                        pixelSize: 1.3
+                    )
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .background(
+                        Rectangle().fill(selected ? .white.opacity(0.1) : .clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(Self.help(tag: tag, focusStore: focusStore))
+            }
+        }
+        .background(Rectangle().fill(.white.opacity(0.05)))
+        .overlay(Rectangle().stroke(.white.opacity(0.1), lineWidth: 1))
+    }
+
+    private static func help(tag: String, focusStore: FocusStore) -> String {
+        let key: String
+        switch tag {
+        case "status": key = "group_status"
+        case "cli": key = "group_cli"
+        case GroupingMode.focus:
+            return focusStore.sortedEntryIds.isEmpty ? L10n.shared["focus_empty"] : L10n.shared["group_focus"]
+        default: key = "group_all"
+        }
+        return L10n.shared[key]
+    }
+}
+
+enum GroupingMode {
+    /// The focus page; `SettingsKey.sessionGroupingMode` stores the raw value.
+    static let focus = "focus"
+}
+
+/// Header tab labels: what the compact list and tests agree on.
+enum GroupingTabLabel {
+    static let all = "ALL"
+    static let status = "STA"
+    static let cli = "CLI"
+}
+
 private struct SessionListView: View {
     var appState: AppState
     /// When set, only show this session (auto-expand on completion)
     var onlySessionId: String? = nil
     @AppStorage(SettingsKey.sessionGroupingMode) private var groupingMode = SettingsDefaults.sessionGroupingMode
     @AppStorage(SettingsKey.maxVisibleSessions) private var maxVisibleSessions = SettingsDefaults.maxVisibleSessions
+    @State private var focusStore = FocusStore.shared
+
+    /// A focus row dragged by its handle; nil while nothing is being dragged.
+    @State private var draggingId: String?
+
+    /// A rank just saved from the context menu, so the row can confirm it.
+    @State private var savedRank: (id: String, position: Int)?
+    @State private var savedRankTask: Task<Void, Never>?
+
+    /// The focus page's "stopped" test: a session that is no longer working
+    /// — finished, interrupted, errored, or waiting on you — so its card is
+    /// what the user comes back for. Only a working or thinking session is
+    /// still running.
+    private static func isStopped(_ session: SessionSnapshot) -> Bool {
+        switch session.status {
+        case .running, .processing: return false
+        case .idle, .waitingApproval, .waitingQuestion: return true
+        }
+    }
+
+    /// Focus actions for one session: follow it, hide it, or give it a place
+    /// in the page's order without dragging.
+    @ViewBuilder
+    private func focusMenu(sessionId: String) -> some View {
+        let entry = focusStore.entry(for: sessionId)
+        let isFocused = entry != nil && entry?.isMuted != true
+
+        if isFocused {
+            Button(L10n.shared["focus_remove"]) { focusStore.remove(sessionId) }
+            Button(L10n.shared["focus_hide"]) { focusStore.assign(.muted, to: sessionId) }
+        } else {
+            Button(L10n.shared["focus_add"]) {
+                focusStore.assignRank(focusStore.rankedIds.count, to: sessionId)
+            }
+            if entry?.isMuted == true {
+                Button(L10n.shared["focus_unhide"]) { focusStore.assign(.starred, to: sessionId) }
+            }
+        }
+
+        if isFocused {
+            Divider()
+            Menu(L10n.shared["focus_priority"]) {
+                ForEach(0..<focusStore.rankedIds.count + (entry?.rank == nil ? 1 : 0), id: \.self) { place in
+                    Button {
+                        focusStore.assignRank(place, to: sessionId)
+                        savedRank = (sessionId, place)
+                    } label: {
+                        if entry?.rank == place {
+                            Text("✓ \(place + 1)")
+                        } else {
+                            Text("\(place + 1)")
+                        }
+                    }
+                }
+            }
+        }
+        if entry?.rank != nil {
+            Button(L10n.shared["focus_clear_rank"]) { focusStore.assign(.starred, to: sessionId) }
+        }
+    }
 
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
         if let only = onlySessionId, appState.sessions[only] != nil {
             return [("", nil, [only])]
+        }
+
+        if groupingMode == GroupingMode.focus {
+            return [("", nil, FocusDisplayOrder.order(
+                store: focusStore, sessions: appState.sessions, isStopped: Self.isStopped
+            ))]
         }
 
         let sorted = appState.sessions.keys.sorted()
@@ -1472,7 +1582,12 @@ private struct SessionListView: View {
         let groups = groupedSessions
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let needsScroll = onlySessionId == nil && totalSessionCount > maxVisibleSessions
+        let isFocusPage = groupingMode == GroupingMode.focus && onlySessionId == nil
         let content = VStack(spacing: 6) {
+            if isFocusPage && totalSessionCount == 0 {
+                FocusEmptyHint()
+            }
+
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
                     HStack(spacing: 6) {
@@ -1493,10 +1608,29 @@ private struct SessionListView: View {
 
                 ForEach(group.ids, id: \.self) { sessionId in
                     if let session = appState.sessions[sessionId] {
-                        SessionCard(
+                        FocusRow(
                             sessionId: sessionId,
-                            session: session,
-                            isCompletion: onlySessionId != nil
+                            isFocusPage: isFocusPage,
+                            rankNumber: focusStore.entry(for: sessionId)?.rank.map { $0 + 1 },
+                            savedRank: savedRank?.id == sessionId ? savedRank?.position : nil,
+                            draggingId: $draggingId
+                        ) {
+                            SessionCard(
+                                sessionId: sessionId,
+                                session: session,
+                                isCompletion: onlySessionId != nil
+                            )
+                        }
+                        .contextMenu {
+                            focusMenu(sessionId: sessionId)
+                        }
+                        .onDrop(
+                            of: [.text],
+                            delegate: FocusRowDropDelegate(
+                                targetId: sessionId,
+                                store: focusStore,
+                                draggingId: $draggingId
+                            )
                         )
                     }
                 }
@@ -1513,6 +1647,23 @@ private struct SessionListView: View {
             }
         }
         .padding(.vertical, 4)
+        // Dropped past the last row: the end of the chain.
+        .onDrop(
+            of: [.text],
+            delegate: FocusRowDropDelegate(targetId: nil, store: focusStore, draggingId: $draggingId)
+        )
+        .onChange(of: savedRank?.id) { _, _ in
+            savedRankTask?.cancel()
+            savedRankTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                savedRank = nil
+            }
+        }
+        .onDisappear {
+            savedRankTask?.cancel()
+            savedRankTask = nil
+        }
 
         if needsScroll {
             ThinScrollView(maxHeight: CGFloat(maxVisibleSessions) * 90) {
@@ -1528,6 +1679,117 @@ private struct SessionListView: View {
         } else {
             content
         }
+    }
+}
+
+/// One focus-page row: priority badge and drag handle beside the session
+/// card. On other pages it is just the card. The handle is the drag source
+/// (dragging the whole card would steal its click); the row's `.onDrop` is
+/// the target, so a row can be dropped above another.
+private struct FocusRow<Content: View>: View {
+    let sessionId: String
+    let isFocusPage: Bool
+    /// This session's place in the priority chain (1 = first), when it has one.
+    let rankNumber: Int?
+    /// A rank just saved from the menu, shown as a check for a moment.
+    let savedRank: Int?
+    @Binding var draggingId: String?
+    @ViewBuilder var content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 2) {
+            if isFocusPage {
+                badge
+                handle
+            }
+            content
+        }
+        .onHover { hovering = $0 }
+    }
+
+    private var badge: some View {
+        let look = badgeLook
+        return Text(look.text)
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundStyle(look.color)
+            .frame(width: 16, height: 20)
+            .padding(.top, 12)
+            .help(look.text == "★" ? L10n.shared["focus_unranked_hint"] : L10n.shared["focus_priority"])
+    }
+
+    /// What the badge says: a check for a rank just saved, the page position
+    /// when the session has a priority, a star when it is followed without
+    /// one.
+    private var badgeLook: (text: String, color: Color) {
+        if savedRank != nil {
+            return ("✓", Color(red: 0.3, green: 0.85, blue: 0.4))
+        }
+        if let rankNumber {
+            return ("\(rankNumber)", .white.opacity(0.72))
+        }
+        return ("★", .white.opacity(0.42))
+    }
+
+    private var handle: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white.opacity(hovering ? 0.6 : 0.28))
+            .frame(width: 14, height: 20)
+            .padding(.top, 12)
+            .contentShape(Rectangle())
+            .help(L10n.shared["focus_drag_hint"])
+            .onDrag {
+                draggingId = sessionId
+                return NSItemProvider(object: sessionId as NSString)
+            }
+    }
+}
+
+/// A drop on a row moves the dragged focus row to that row's place; a drop
+/// past the last row (nil target) moves it to the end.
+private struct FocusRowDropDelegate: DropDelegate {
+    let targetId: String?
+    let store: FocusStore
+    @Binding var draggingId: String?
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let draggingId, draggingId != targetId else { return false }
+        return info.hasItemsConforming(to: [.text])
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingId, draggingId != targetId else { return }
+        withAnimation(NotchAnimation.micro) {
+            store.moveInRank(draggingId, before: targetId)
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingId = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+}
+
+/// The focus page with nothing followed yet.
+private struct FocusEmptyHint: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("★")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white.opacity(0.3))
+            Text(L10n.shared["focus_empty"])
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.55))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .padding(.horizontal, 24)
     }
 }
 
@@ -2076,7 +2338,7 @@ private struct TerminalBadge: View {
 /// Collapsed single-line row for idle sessions >15 min
 // MARK: - Pixel Text (5×7 dot matrix style)
 
-private struct PixelText: View {
+struct PixelText: View {
     let text: String
     let color: Color
     var pixelSize: CGFloat = 2
@@ -2085,7 +2347,7 @@ private struct PixelText: View {
     private static let H = 7  // glyph height
 
     // 5×7 bitmaps — each row is 5 bits, 7 rows per glyph
-    private static let glyphs: [Character: [UInt8]] = [
+    nonisolated static let glyphs: [Character: [UInt8]] = [
         "0": [0,1,1,1,0, 1,0,0,1,1, 1,0,1,0,1, 1,1,0,0,1, 0,1,1,1,0, 0,0,0,0,0, 0,0,0,0,0],
         "1": [0,0,1,0,0, 0,1,1,0,0, 0,0,1,0,0, 0,0,1,0,0, 0,1,1,1,0, 0,0,0,0,0, 0,0,0,0,0],
         "2": [0,1,1,1,0, 1,0,0,0,1, 0,0,1,1,0, 0,1,0,0,0, 1,1,1,1,1, 0,0,0,0,0, 0,0,0,0,0],
