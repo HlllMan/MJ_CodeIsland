@@ -33,6 +33,7 @@ final class AppState {
     }
 
     private var maxHistory: Int { SettingsManager.shared.maxToolHistory }
+    private let titleStore: SessionTitleStore
     private var cleanupTimer: Timer?
     private var autoCollapseTask: Task<Void, Never>?
     private var completionQueue: [String] = []
@@ -65,11 +66,16 @@ final class AppState {
     }
     private var rotationTimer: Timer?
 
+    init(titleStore: SessionTitleStore = SessionTitleStore()) {
+        self.titleStore = titleStore
+    }
+
     private func startCleanupTimer() {
         guard cleanupTimer == nil else { return }
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.cleanupIdleSessions()
+                self?.refreshTrackedSessionTitles()
             }
         }
     }
@@ -681,27 +687,33 @@ final class AppState {
         if totalSessionCount != summary.totalSessionCount { totalSessionCount = summary.totalSessionCount }
     }
 
+    /// Discovery can skip quiet sessions or pick another transcript in the
+    /// same directory. Refresh every tracked provider ID independently of it.
+    func refreshTrackedSessionTitles() {
+        if sessions.values.contains(where: { !$0.isRemote && $0.source == "claude" }) {
+            titleStore.refreshLiveClaudeNames()
+        }
+        for id in sessions.keys {
+            refreshProviderTitle(for: id)
+        }
+    }
+
     private func refreshProviderTitle(for trackedSessionId: String, providerSessionId: String? = nil) {
-        guard let session = sessions[trackedSessionId] else { return }
-        guard !session.isRemote else { return }
-
+        guard var session = sessions[trackedSessionId], !session.isRemote else { return }
         let lookupSessionId = providerSessionId ?? session.providerSessionId ?? trackedSessionId
-        if let providerSessionId {
-            sessions[trackedSessionId]?.providerSessionId = providerSessionId
-        } else if SessionTitleStore.supports(provider: session.source) {
-            sessions[trackedSessionId]?.providerSessionId = lookupSessionId
-        }
+        let supported = SessionTitleStore.supports(provider: session.source)
+        guard supported || providerSessionId != nil else { return }
 
-        guard SessionTitleStore.supports(provider: session.source) else { return }
-
-        if let resolved = SessionTitleStore.title(for: lookupSessionId, provider: session.source, cwd: session.cwd) {
-            sessions[trackedSessionId]?.sessionTitle = resolved.title
-            sessions[trackedSessionId]?.sessionTitleSource = resolved.source
-        } else if session.sessionTitleSource != nil || (session.providerSessionId ?? trackedSessionId) != lookupSessionId {
-            // An unresolved lookup can still have a title supplied by a hook.
-            sessions[trackedSessionId]?.sessionTitle = nil
-            sessions[trackedSessionId]?.sessionTitleSource = nil
-        }
+        let resolved = titleStore.title(for: lookupSessionId, provider: session.source, cwd: session.cwd)
+        let keepHookTitle = session.sessionTitleSource == nil && (session.providerSessionId ?? trackedSessionId) == lookupSessionId
+        let title = resolved?.title ?? (keepHookTitle || !supported ? session.sessionTitle : nil)
+        let source = supported ? resolved?.source : session.sessionTitleSource
+        guard session.providerSessionId != lookupSessionId || session.sessionTitle != title || session.sessionTitleSource != source else { return }
+        session.providerSessionId = lookupSessionId
+        session.sessionTitle = title
+        session.sessionTitleSource = source
+        sessions[trackedSessionId] = session
+        scheduleSave()
     }
 
     func handleEvent(_ event: HookEvent) {

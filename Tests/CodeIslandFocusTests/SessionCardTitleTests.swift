@@ -50,3 +50,59 @@ struct SessionCardTitleTests {
         #expect(store.title(at: file.path) == ResolvedSessionTitle(title: "Generated", source: .claudeAiTitle))
     }
 }
+
+extension SessionCardTitleTests {
+    @MainActor @Test func idleCardsRefreshFromLiveClaudeAndCodexNames() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let registry = home.appendingPathComponent(".claude/sessions")
+        let projects = home.appendingPathComponent(".claude/projects/-shared")
+        let codex = home.appendingPathComponent(".codex")
+        for directory in [registry, projects, codex] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let record = registry.appendingPathComponent("\(getpid()).json")
+        let index = codex.appendingPathComponent("session_index.jsonl")
+        func writeNames(_ name: String, source: String = "user") throws {
+            let metadata: [String: Any] = ["pid": getpid(), "sessionId": "a", "name": name, "nameSource": source]
+            try JSONSerialization.data(withJSONObject: metadata).write(to: record, options: .atomic)
+            let row = ["id": "c", "thread_name": name]
+            try JSONSerialization.data(withJSONObject: row).write(to: index, options: .atomic)
+        }
+        for id in ["a", "b"] {
+            let line = #"{"type":"custom-title","customTitle":"Stored-\#(id)"}"#
+            try line.write(to: projects.appendingPathComponent(id + ".jsonl"), atomically: true, encoding: .utf8)
+        }
+        let state = AppState(titleStore: SessionTitleStore(home: home))
+        defer { state.stopSessionDiscovery() }
+        for id in ["a", "b", "c"] {
+            var session = SessionSnapshot()
+            session.cwd = "/shared"
+            session.providerSessionId = id
+            session.source = id == "c" ? "codex" : "claude"
+            state.sessions["tracked-" + id] = session
+        }
+        var remote = SessionSnapshot()
+        remote.source = "claude"
+        remote.remoteHostId = "remote"
+        remote.providerSessionId = "a"
+        remote.sessionTitle = "Remote name"
+        state.sessions["remote"] = remote
+
+        try writeNames("Original")
+        state.refreshTrackedSessionTitles()
+        #expect(state.sessions["tracked-a"]?.cardTitle == "Original")
+        #expect(state.sessions["tracked-c"]?.cardTitle == "Original")
+
+        try writeNames("Renamed")
+        state.refreshTrackedSessionTitles()
+        #expect(state.sessions["tracked-a"]?.cardTitle == "Renamed")
+        #expect(state.sessions["tracked-b"]?.cardTitle == "Stored-b")
+        #expect(state.sessions["tracked-c"]?.cardTitle == "Renamed")
+        #expect(state.sessions["remote"]?.cardTitle == "Remote name")
+
+        try writeNames("Generated CLI nickname", source: "derived")
+        state.refreshTrackedSessionTitles()
+        #expect(state.sessions["tracked-a"]?.cardTitle == "Stored-a")
+    }
+}

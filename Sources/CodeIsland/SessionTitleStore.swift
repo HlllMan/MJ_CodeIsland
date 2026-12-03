@@ -6,7 +6,52 @@ struct ResolvedSessionTitle: Sendable, Equatable {
     let source: SessionTitleSource
 }
 
-enum SessionTitleStore {
+final class SessionTitleStore {
+    private let home: URL
+    private let claudeTitles = ClaudeTranscriptTitles()
+    private var liveClaudeNames: [String: String] = [:]
+    private var codexIndexStamp: FileStamp?
+    private var codexNames: [String: String] = [:]
+
+    private struct FileStamp: Equatable {
+        let inode: ino_t
+        let size: off_t
+        let seconds: Int
+        let nanoseconds: Int
+    }
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.home = home
+    }
+
+    /// Claude publishes /rename in the running CLI's small registry file, even
+    /// when the transcript has not yet been updated or the session is idle.
+    func refreshLiveClaudeNames() {
+        struct Record: Decodable {
+            let pid: Int32
+            let sessionId: String
+            let name: String
+            let nameSource: String
+            let nameSince: Double?
+        }
+
+        let dir = home.appendingPathComponent(".claude/sessions")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var latest: [String: Record] = [:]
+        let decoder = JSONDecoder()
+        for file in files where file.hasSuffix(".json") {
+            guard let pid = Int32(file.dropLast(5)), pid > 0, kill(pid, 0) == 0,
+                  let data = try? Data(contentsOf: dir.appendingPathComponent(file)),
+                  let record = try? decoder.decode(Record.self, from: data),
+                  record.pid == pid, record.nameSource == "user",
+                  !record.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            if let previous = latest[record.sessionId], (previous.nameSince ?? 0) >= (record.nameSince ?? 0) { continue }
+            latest[record.sessionId] = record
+        }
+        liveClaudeNames = latest.mapValues { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
     static func supports(provider: String) -> Bool {
         switch provider {
         case "codex", "claude":
@@ -16,28 +61,40 @@ enum SessionTitleStore {
         }
     }
 
-    @MainActor
-    static func title(for sessionId: String, provider: String, cwd: String? = nil) -> ResolvedSessionTitle? {
+    func title(for sessionId: String, provider: String, cwd: String? = nil) -> ResolvedSessionTitle? {
         switch provider {
         case "codex":
             guard let title = codexThreadName(sessionId: sessionId) else { return nil }
             return ResolvedSessionTitle(title: title, source: .codexThreadName)
         case "claude":
+            if let title = liveClaudeNames[sessionId] {
+                return ResolvedSessionTitle(title: title, source: .claudeCustomTitle)
+            }
             return claudeTitle(sessionId: sessionId, cwd: cwd)
         default:
             return nil
         }
     }
 
-    static func codexThreadName(sessionId: String) -> String? {
-        let path = NSHomeDirectory() + "/.codex/session_index.jsonl"
-        guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else {
-            return nil
+    private func codexThreadName(sessionId: String) -> String? {
+        let path = home.appendingPathComponent(".codex/session_index.jsonl").path
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let stamp = FileStamp(inode: info.st_ino, size: info.st_size,
+                              seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+        if stamp != codexIndexStamp {
+            guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+            codexNames = Self.codexThreadNames(indexContents: contents)
+            codexIndexStamp = stamp
         }
-        return try? codexThreadName(sessionId: sessionId, indexContents: contents)
+        return codexNames[sessionId]
     }
 
     static func codexThreadName(sessionId: String, indexContents: String) throws -> String? {
+        codexThreadNames(indexContents: indexContents)[sessionId]
+    }
+
+    private static func codexThreadNames(indexContents: String) -> [String: String] {
         struct Entry: Decodable {
             let id: String
             let thread_name: String?
@@ -48,12 +105,11 @@ enum SessionTitleStore {
         let iso8601 = ISO8601DateFormatter()
         let fractionalISO8601 = ISO8601DateFormatter()
         fractionalISO8601.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var latestMatch: (updatedAt: Date, title: String)?
+        var latest: [String: (updatedAt: Date, title: String)] = [:]
 
         for line in indexContents.split(whereSeparator: \.isNewline) {
             guard let data = String(line).data(using: .utf8),
                   let entry = try? decoder.decode(Entry.self, from: data),
-                  entry.id == sessionId,
                   let rawTitle = entry.thread_name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawTitle.isEmpty
             else {
@@ -63,23 +119,19 @@ enum SessionTitleStore {
             let updatedAt = entry.updated_at.flatMap {
                 fractionalISO8601.date(from: $0) ?? iso8601.date(from: $0)
             } ?? .distantPast
-            if let latestMatch, latestMatch.updatedAt > updatedAt {
+            if let previous = latest[entry.id], previous.updatedAt > updatedAt {
                 continue
             }
 
-            latestMatch = (updatedAt, rawTitle)
+            latest[entry.id] = (updatedAt, rawTitle)
         }
 
-        return latestMatch?.title
+        return latest.mapValues { $0.title }
     }
 
-    @MainActor
-    private static let claudeTitles = ClaudeTranscriptTitles()
-
-    @MainActor
-    static func claudeTitle(sessionId: String, cwd: String?) -> ResolvedSessionTitle? {
+    private func claudeTitle(sessionId: String, cwd: String?) -> ResolvedSessionTitle? {
         guard let cwd else { return nil }
-        let path = FileManager.default.homeDirectoryForCurrentUser
+        let path = home
             .appendingPathComponent(".claude/projects")
             .appendingPathComponent(cwd.claudeProjectDirEncoded())
             .appendingPathComponent("\(sessionId).jsonl").path
