@@ -2517,10 +2517,11 @@ private struct AboutPage: View {
                 }
 
                 // In-app update section
-                updateSection
-
-                if let reason = updater.readOnlyInstallReason {
-                    readOnlyLocationNotice(reason)
+                if !updater.isForkBuild {
+                    updateSection
+                    if let reason = updater.readOnlyInstallReason {
+                        readOnlyLocationNotice(reason)
+                    }
                 }
 
                 Button {

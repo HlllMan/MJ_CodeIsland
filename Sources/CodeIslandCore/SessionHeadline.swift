@@ -59,6 +59,15 @@ extension SessionSnapshot {
         source == "gemini" && termBundleId == "com.google.GeminiMacOS"
     }
 
+    /// The card always leads with its session name. When no name is available,
+    /// use the configured fallback, including the privacy setting for folders.
+    public func cardHeadline(showProjectName: Bool) -> SessionHeadline {
+        if let sessionLabel {
+            return SessionHeadline(text: sessionLabel, kind: .sessionTitle, trailingSessionLabel: nil)
+        }
+        return headline(showProjectName: showProjectName)
+    }
+
     public func headline(showProjectName: Bool) -> SessionHeadline {
         if showProjectName && !isGeminiDesktopConversation {
             return SessionHeadline(

@@ -44,8 +44,8 @@ struct SessionListEntry: Equatable {
     init(_ session: SessionSnapshot) {
         status = session.status
         source = session.source
-        projectHeadline = session.headline(showProjectName: true).text
-        titleHeadline = session.headline(showProjectName: false).text
+        projectHeadline = session.cardHeadline(showProjectName: true).text
+        titleHeadline = session.cardHeadline(showProjectName: false).text
         parentSessionId = session.parentSessionId
         isIdleOnItsOwn = IdleSessionRemovalPolicy.isIdleOnItsOwn(session)
         isListedOnDesktop = SessionListOrdering.isListed(session, desktopOnly: true)

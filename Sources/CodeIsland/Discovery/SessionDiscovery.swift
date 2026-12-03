@@ -69,7 +69,7 @@ enum SessionDiscovery {
                     sessionId: sessionId,
                     cwd: session.cwd,
                     basePath: FileManager.default.homeDirectoryForCurrentUser.path + "/\(root)/projects",
-                    projectEncoder: { $0.claudeProjectDirEncoded() },
+                    projectEncoder: { $0.flatStoreProjectDirEncoded() },
                     reader: ClaudeDiscovery.readRecentFromTranscript(path:)
                 )
             }
@@ -79,7 +79,7 @@ enum SessionDiscovery {
                 sessionId: sessionId,
                 cwd: session.cwd,
                 basePath: FileManager.default.homeDirectoryForCurrentUser.path + "/.factory/sessions",
-                projectEncoder: { $0.claudeProjectDirEncoded() },
+                projectEncoder: { $0.flatStoreProjectDirEncoded() },
                 reader: FlatStoreDiscovery.readRecentFromFactoryTranscript(path:)
             )
         case "codebuddy":

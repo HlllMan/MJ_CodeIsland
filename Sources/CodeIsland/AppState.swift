@@ -661,6 +661,7 @@ final class AppState {
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.cleanupIdleSessions()
+                self?.refreshTrackedSessionTitles()
             }
         }
     }
@@ -1983,14 +1984,20 @@ final class AppState {
         )
     }
 
+    /// An idle session can be renamed without a hook or a discovery result.
+    func refreshTrackedSessionTitles() {
+        for (id, session) in sessions where !session.isRemote && SessionTitleStore.supports(provider: session.source) {
+            refreshProviderTitle(for: id)
+        }
+    }
+
     private func refreshProviderTitle(for trackedSessionId: String, providerSessionId: String? = nil) {
         guard let session = sessions[trackedSessionId] else { return }
         guard !session.isRemote else { return }
 
         let lookupSessionId = providerSessionId ?? session.providerSessionId ?? trackedSessionId
-        if let providerSessionId {
-            sessions[trackedSessionId]?.providerSessionId = providerSessionId
-        } else if SessionTitleStore.supports(provider: session.source) {
+        if session.providerSessionId != lookupSessionId,
+           providerSessionId != nil || SessionTitleStore.supports(provider: session.source) {
             sessions[trackedSessionId]?.providerSessionId = lookupSessionId
         }
 
@@ -2018,9 +2025,8 @@ final class AppState {
     private var providerTitleGenerations: [String: Int] = [:]
 
     /// Look a card's title up in its provider's store, off the main actor:
-    /// every Claude and Codex hook asks, and the lookup reads a file (Codex's
-    /// whole thread index, the Claude app's Code tab session file, the head
-    /// and tail of a Claude transcript). One read per card at a time. What a
+    /// hooks and the cleanup tick ask, and the lookup reads the provider's
+    /// index, live session records or transcript. One read per card at a time. What a
     /// read finds is applied when it lands (unless a newer title came from
     /// elsewhere meanwhile), then the newest lookup asked for during it runs.
     private func readProviderTitle(_ lookup: ProviderTitleLookup, for cardId: String) {
@@ -3434,7 +3440,11 @@ final class AppState {
         // (additionalProperties: false, only questions/answers/annotations/
         // metadata). The scalar `answer` key fails that validation with
         // "params must NOT have additional properties", so omit it there.
-        if let answer, !Self.isQoderEvent(event) {
+        // Claude's own bridge may omit _source. Its tool input schema also
+        // takes the answers map without an additional scalar answer.
+        let source = event.rawJSON["_source"] as? String
+        let isClaude = source == nil || SessionSnapshot.normalizedSupportedSource(source) == "claude"
+        if let answer, !isClaude, !Self.isQoderEvent(event) {
             updatedInput["answer"] = answer
         }
         // Structured picks for plugins that answer with label arrays: OMP/Pi,

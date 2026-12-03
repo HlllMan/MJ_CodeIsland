@@ -1,5 +1,10 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
+
+// Apple's Command Line Tools provide Swift Testing but not XCTest. Opt into
+// the fork suite alone on those machines; normal Xcode runs keep every suite.
+let cltTestsOnly = ProcessInfo.processInfo.environment["CODEISLAND_CLT_TESTS_ONLY"] == "1"
 
 let package = Package(
     name: "CodeIsland",
@@ -45,6 +50,12 @@ let package = Package(
             path: "Tests/GoldenAncestryStub"
         ),
         .testTarget(
+            name: "CodeIslandFocusTests",
+            dependencies: ["CodeIsland"],
+            path: "Tests/CodeIslandFocusTests"
+        ),
+    ] + (cltTestsOnly ? [] : [
+        .testTarget(
             name: "CodeIslandCoreTests",
             dependencies: ["CodeIslandCore", "TestDefaultsReset"],
             path: "Tests/CodeIslandCoreTests"
@@ -58,5 +69,5 @@ let package = Package(
             ],
             path: "Tests/CodeIslandTests"
         ),
-    ]
+    ])
 )

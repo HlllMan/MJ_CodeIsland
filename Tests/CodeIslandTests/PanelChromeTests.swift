@@ -147,7 +147,7 @@ final class PanelChromeTests: XCTestCase {
     // MARK: - Grouping tabs
 
     func testTabsAreSpelledOutInThePixelFont() {
-        XCTAssertEqual(SessionGroupingTab.all.map(\.pixelLabel), ["ALL", "STATUS", "AGENT"])
+        XCTAssertEqual(SessionGroupingTab.all.map(\.pixelLabel), ["ALL", "STATUS", "AGENT", "FOCUS"])
         for tab in SessionGroupingTab.all {
             for label in [tab.pixelLabel, tab.shortPixelLabel] {
                 for ch in label {
@@ -158,10 +158,11 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertLessThan(SessionGroupingTabsLayout.width(short: true), SessionGroupingTabsLayout.width(short: false))
     }
 
-    func testSpelledOutTabsFitBesideAMacBookNotchOnTheNarrowestPanel() {
+    func testShortTabsFitBesideAMacBookNotchOnTheNarrowestPanel() {
         for notch: CGFloat in [185, 200] {
             let room = SessionGroupingTabsLayout.room(panelWidth: 580, notchWidth: notch, hasNotch: true)
-            XCTAssertFalse(SessionGroupingTabsLayout.usesShortLabels(room: room), "\(notch)pt notch")
+            XCTAssertTrue(SessionGroupingTabsLayout.usesShortLabels(room: room), "\(notch)pt notch")
+            XCTAssertLessThanOrEqual(SessionGroupingTabsLayout.width(short: true), room)
         }
         // No notch: the menu bar has room to spare.
         let flat = SessionGroupingTabsLayout.room(panelWidth: 580, notchWidth: 240, hasNotch: false)
@@ -173,7 +174,7 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertTrue(SessionGroupingTabsLayout.usesShortLabels(room: room))
         XCTAssertLessThanOrEqual(SessionGroupingTabsLayout.width(short: true), room, "the short labels still fit")
         // A wider panel (larger width scale) gives the words back.
-        let wide = SessionGroupingTabsLayout.room(panelWidth: 620, notchWidth: 230, hasNotch: true)
+        let wide = SessionGroupingTabsLayout.room(panelWidth: 760, notchWidth: 230, hasNotch: true)
         XCTAssertFalse(SessionGroupingTabsLayout.usesShortLabels(room: wide))
     }
 

@@ -706,9 +706,7 @@ private struct CompactLeftWing: View {
         HStack(spacing: 6) {
             if expanded {
                 AppLogoView(size: 36, showBackground: false)
-                if appState.totalSessionCount > 1 {
-                    SessionGroupingTabs(mode: $groupingMode)
-                }
+                SessionGroupingTabs(mode: $groupingMode)
             } else {
                 MascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
                     .id(displaySource)
@@ -783,19 +781,17 @@ struct SessionGroupingTab {
         SessionGroupingTab(tag: "all", pixelLabel: "ALL", shortPixelLabel: "ALL", nameKey: "group_all"),
         SessionGroupingTab(tag: "status", pixelLabel: "STATUS", shortPixelLabel: "STA", nameKey: "group_status"),
         SessionGroupingTab(tag: "cli", pixelLabel: "AGENT", shortPixelLabel: "AGT", nameKey: "group_cli"),
+        SessionGroupingTab(tag: "focus", pixelLabel: FocusTabLayout.fullLabel, shortPixelLabel: FocusTabLayout.shortLabel, nameKey: "group_focus"),
     ]
 }
 
 /// Size of the grouping tabs, and when the header is too narrow for them.
 ///
-/// The expanded header sits in the menu bar: on a notched screen its left
-/// wing ends where the notch begins, and the spelled-out tabs (≈40pt wider
-/// than the old ALL / STA / CLI) fit beside a notch of up to 200pt on the
-/// narrowest (580pt) panel — MacBook notches are ≈185pt. Past that they fall
-/// back to three-letter labels rather than run under the notch.
+/// A wide header spells the tab names out. A narrower panel or a notched
+/// display uses three-letter labels to keep the whole strip in its wing.
 enum SessionGroupingTabsLayout {
     static let pixelSize: CGFloat = 1.3
-    static let horizontalPadding: CGFloat = 5
+    static let horizontalPadding: CGFloat = 3
     static let spacing: CGFloat = 1
     /// The drawn strip, and the taller hit target each tab gets around it.
     static let stripHeight: CGFloat = 17
@@ -3090,6 +3086,8 @@ private struct SessionListView: View, Equatable {
     @State private var footerHeight: CGFloat = 0
     /// The order on screen is held while the pointer is over the list.
     @State private var orderFreeze = SessionOrderFreeze()
+    @State private var draggingId: String?
+    private let focusStore = FocusStore.shared
     @State private var thawTask: Task<Void, Never>?
     @Environment(\.panelContentVisibility) private var visibility
     /// The panel window's height, which stops at the bottom of the screen.
@@ -3153,6 +3151,46 @@ private struct SessionListView: View, Equatable {
         return orderFreeze.apply(desktopOnly ? order.desktopOnly : order.all)
     }
 
+    /// Focus actions for one session: follow it, hide it, or give it a place
+    /// in the page's order without dragging.
+    @ViewBuilder
+    private func focusMenu(sessionId: String) -> some View {
+        let entry = focusStore.entry(for: sessionId)
+        let isFocused = entry != nil && entry?.isMuted != true
+
+        if isFocused {
+            Button(L10n.shared["focus_remove"]) { focusStore.remove(sessionId) }
+            Button(L10n.shared["focus_hide"]) { focusStore.assign(.muted, to: sessionId) }
+        } else {
+            Button(L10n.shared["focus_add"]) {
+                focusStore.assignRank(focusStore.rankedIds.count, to: sessionId)
+            }
+            if entry?.isMuted == true {
+                Button(L10n.shared["focus_unhide"]) { focusStore.assign(.starred, to: sessionId) }
+            }
+        }
+
+        if isFocused {
+            Divider()
+            Menu(L10n.shared["focus_priority"]) {
+                ForEach(0..<focusStore.rankedIds.count + (entry?.rank == nil ? 1 : 0), id: \.self) { place in
+                    Button {
+                        focusStore.assignRank(place, to: sessionId)
+                    } label: {
+                        if entry?.rank == place {
+                            Text("✓ \(place + 1)")
+                        } else {
+                            Text("\(place + 1)")
+                        }
+                    }
+                }
+            }
+        }
+        if entry?.rank != nil {
+            Button(L10n.shared["focus_clear_rank"]) { focusStore.assign(.starred, to: sessionId) }
+        }
+    }
+
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
         if let only = onlySessionId {
             // A card whose session is gone shows nothing (the AiWork
@@ -3160,6 +3198,19 @@ private struct SessionListView: View, Equatable {
             // through would render every session as a completion card, and
             // their replies size against each other without settling (#357).
             return appState.sessionListEntries[only] != nil ? [("", nil, [only])] : []
+        }
+
+        if groupingMode == "focus" {
+            let order = appState.liveSessionOrder
+            let visible = Set(desktopOnly ? order.desktopOnly : order.all)
+            var followed: [String: SessionSnapshot] = [:]
+            for id in focusStore.sortedEntryIds where visible.contains(id) {
+                followed[id] = appState.sessionRow(for: id)?.snapshot
+            }
+            let focused = FocusDisplayOrder.order(store: focusStore, sessions: followed) {
+                $0.status != .running && $0.status != .processing
+            }
+            return [("", nil, focused)]
         }
 
         let sorted = orderedSessionIds
@@ -3250,6 +3301,9 @@ private struct SessionListView: View, Equatable {
         // While the remove-idle banner asks, the cards it would take are marked.
         let markedForRemoval = snapshot?.markedForRemoval ?? liveMarkedForRemoval
         let content = VStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
+            if onlySessionId == nil && groupingMode == "focus" && totalSessionCount == 0 {
+                FocusEmptyHint()
+            }
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
                     HStack(spacing: 6) {
@@ -3270,7 +3324,7 @@ private struct SessionListView: View, Equatable {
 
                 ForEach(group.ids, id: \.self) { sessionId in
                     let marked = markedForRemoval.contains(sessionId)
-                    SessionCardSlot(
+                    let card = SessionCardSlot(
                         appState: appState,
                         sessionId: sessionId,
                         row: appState.sessionRow(for: sessionId),
@@ -3284,6 +3338,19 @@ private struct SessionListView: View, Equatable {
                     .equatable()
                     .opacity(marked ? 0.6 : 1)
                     .accessibilityHint(marked ? Text(L10n.shared["remove_idle_sessions_marked"]) : Text(""))
+                    if onlySessionId == nil && groupingMode == "focus" {
+                        FocusRow(
+                            sessionId: sessionId,
+                            rankNumber: focusStore.entry(for: sessionId)?.rank.map { $0 + 1 },
+                            draggingId: $draggingId
+                        ) { card }
+                        .contextMenu { focusMenu(sessionId: sessionId) }
+                        .onDrop(of: [.text], delegate: FocusRowDropDelegate(
+                            targetId: sessionId, store: focusStore, draggingId: $draggingId
+                        ))
+                    } else {
+                        card.contextMenu { focusMenu(sessionId: sessionId) }
+                    }
                 }
             }
 
@@ -3302,6 +3369,10 @@ private struct SessionListView: View, Equatable {
             }
         }
         .padding(.vertical, 4)
+        .onDrop(of: [.text], delegate: FocusRowDropDelegate(
+            targetId: nil, store: focusStore, draggingId: $draggingId
+        ))
+        .onChange(of: groupingMode) { _, _ in draggingId = nil }
         // The same in both branches: inside the scroll view the content still
         // lays out at its natural height, so switching never flips it back.
         // Past the budget, a card growing or shrinking changes nothing the
@@ -4515,8 +4586,8 @@ struct SessionIdentityLine: View, Equatable {
         let displaySessionId: String
 
         nonisolated init(_ session: SessionSnapshot, sessionId: String) {
-            project = session.headline(showProjectName: true)
-            title = session.headline(showProjectName: false)
+            project = session.cardHeadline(showProjectName: true)
+            title = session.cardHeadline(showProjectName: false)
             cwd = session.cwd
             isRemote = session.isRemote
             gitBranch = session.gitBranch
@@ -4541,10 +4612,10 @@ struct SessionIdentityLine: View, Equatable {
     }
 
     private func line(showsShortId: Bool) -> some View {
-        let headline = session.headline(showProjectName: showProjectName)
+        let headline = session.cardHeadline(showProjectName: showProjectName)
         let branch = showGitBranch ? session.gitBranch : nil
         return HStack(spacing: 4) {
-            if headline.kind == .project {
+            if showProjectName && session.cwd != nil {
                 ProjectNameLink(
                     name: headline.text,
                     cwd: session.cwd,
@@ -4627,8 +4698,11 @@ private struct ProjectNameLink: View {
             .lineLimit(1)
             .truncationMode(.tail)
             .onTapGesture {
-                if isInteractive, let cwd, let folder = HookFolder.openableURL(cwd) {
-                    NSWorkspace.shared.open(folder)
+                guard isInteractive, let cwd else { return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let folder = HookFolder.openableURL(cwd) {
+                        NSWorkspace.shared.open(folder)
+                    }
                 }
             }
             .help(isInteractive && cwd != nil ? "\(L10n.shared["open_path"]) \(cwd ?? "")" : "")
@@ -5405,7 +5479,7 @@ private struct SessionCard: View, Equatable {
             HStack(spacing: 8) {
                 MascotView(source: session.mascotSource, status: session.status, size: 18)
                     .frame(width: 22)
-                Text(session.headline(showProjectName: showProjectName).text)
+                Text(session.cardHeadline(showProjectName: showProjectName).text)
                     .font(.system(size: fontSize, weight: .bold, design: .monospaced))
                     .foregroundStyle(Palette.ink(0.92))
                     .lineLimit(1)
@@ -5508,7 +5582,7 @@ private struct SessionCard: View, Equatable {
     /// The row keeps one line; the hover shows who it is and the latest reply.
     private var compactTooltip: String {
         CompactSessionRowMetrics.tooltip(
-            name: session.headline(showProjectName: showProjectName).text,
+            name: session.cardHeadline(showProjectName: showProjectName).text,
             latest: session.lastAssistantMessage.map(stripDirectives)
                 ?? session.visibleRecap?.text
                 ?? session.lastUserPrompt

@@ -37,7 +37,7 @@ enum FlatStoreDiscovery {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = qoderConfigRoots.flatMap { root -> [String] in
             let projectPath = home
-                .appendingPathComponent("\(root)/projects/\(cwd.claudeProjectDirEncoded())")
+                .appendingPathComponent("\(root)/projects/\(cwd.flatStoreProjectDirEncoded())")
             return [
                 projectPath.appendingPathComponent("\(sessionId).jsonl").path,
                 projectPath.appendingPathComponent("transcript/\(sessionId).jsonl").path,
@@ -102,7 +102,7 @@ enum FlatStoreDiscovery {
             pids: AgentProcessFinder.findQoderPids(candidatePids: candidatePids),
             basePath: "\(home)/.qoder/projects",
             source: "qoder",
-            projectEncoder: { $0.claudeProjectDirEncoded() },
+            projectEncoder: { $0.flatStoreProjectDirEncoded() },
             transcriptReader: { ClaudeDiscovery.readRecentFromTranscript(path: $0) }
         )
     }
@@ -124,7 +124,7 @@ enum FlatStoreDiscovery {
             pids: AgentProcessFinder.findFactoryPids(candidatePids: candidatePids),
             basePath: "\(home)/.factory/sessions",
             source: "droid",
-            projectEncoder: { $0.claudeProjectDirEncoded() },
+            projectEncoder: { $0.flatStoreProjectDirEncoded() },
             transcriptReader: { readRecentFromFactoryTranscript(path: $0) }
         )
     }

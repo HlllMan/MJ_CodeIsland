@@ -99,20 +99,25 @@ build_mac() {
     install_name_tool -add_rpath "@executable_path/../../Frameworks" \
         "$APP_BUNDLE/Contents/Helpers/codeisland-bridge" 2>/dev/null || true
 
-    echo "Compiling app icon assets..."
-    xcrun actool \
-        --output-format human-readable-text \
-        --warnings \
-        --errors \
-        --notices \
-        --platform macosx \
-        --target-device mac \
-        --minimum-deployment-target 14.0 \
-        --app-icon AppIcon \
-        --output-partial-info-plist "$ICON_INFO_PLIST" \
-        --compile "$APP_BUNDLE/Contents/Resources" \
-        "$ICON_CATALOG" \
-        "$ICON_SOURCE"
+    if [[ -n "${CODEISLAND_ICON_SOURCE_APP:-}" ]]; then
+        # actool ships with Xcode. A CLT-only build reuses the compiled catalog.
+        cp "$CODEISLAND_ICON_SOURCE_APP/Contents/Resources/Assets.car" "$APP_BUNDLE/Contents/Resources/"
+    else
+        echo "Compiling app icon assets..."
+        xcrun actool \
+            --output-format human-readable-text \
+            --warnings \
+            --errors \
+            --notices \
+            --platform macosx \
+            --target-device mac \
+            --minimum-deployment-target 14.0 \
+            --app-icon AppIcon \
+            --output-partial-info-plist "$ICON_INFO_PLIST" \
+            --compile "$APP_BUNDLE/Contents/Resources" \
+            "$ICON_CATALOG" \
+            "$ICON_SOURCE"
+    fi
     cp "Sources/CodeIsland/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
     # Copy the SPM resource bundle into Contents/Resources/ (required for code signing)

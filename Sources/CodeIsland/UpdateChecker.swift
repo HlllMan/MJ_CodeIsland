@@ -32,6 +32,9 @@ final class UpdateChecker: NSObject, ObservableObject {
     /// `checkForUpdates()` and `state` for most UI.
     var updater: SPUUpdater { controller.updater }
 
+    // Upstream's appcast ships stock CodeIsland and would replace the fork.
+    let isForkBuild = Bundle.main.object(forInfoDictionaryKey: "CIForkBuild") as? Bool == true
+
     /// True when the app bundle lives inside a Homebrew cask path. Homebrew
     /// manages its own upgrade flow, so Sparkle stays hands-off in that case.
     var isHomebrewInstall: Bool {
@@ -53,6 +56,7 @@ final class UpdateChecker: NSObject, ObservableObject {
 
     /// Wire up Sparkle. Call once from `AppDelegate.applicationDidFinishLaunching`.
     func start() {
+        guard !isForkBuild else { return }
         #if DEBUG
         // Sparkle crashes if we run without a proper Bundle ID (e.g. raw executable via Xcode/SPM)
         if Bundle.main.bundleIdentifier == nil {
@@ -74,7 +78,7 @@ final class UpdateChecker: NSObject, ObservableObject {
 
     /// User-initiated check. Sparkle presents its own progress / prompt UI.
     func checkForUpdates() {
-        guard updater.canCheckForUpdates else { return }
+        guard !isForkBuild, updater.canCheckForUpdates else { return }
         state = .checking
         controller.checkForUpdates(nil)
     }

@@ -625,14 +625,14 @@ final class AppStateQuestionFlowTests: XCTestCase {
         XCTAssertEqual(answers["继续执行吗？"] as? String, "继续")
     }
 
-    func testNonQoderAnswerKeepsScalarAnswerKey() async throws {
+    func testOpenCodeAnswerKeepsScalarAnswerKey() async throws {
         let appState = AppState()
         let event = try makeAskUserQuestionEvent(
-            sessionId: "s-claude-answer-key",
+            sessionId: "s-opencode-answer-key",
             questions: [
                 question(header: "确认", text: "继续执行吗？", options: ["继续", "停止"]),
             ],
-            source: "claude"
+            source: "opencode"
         )
 
         let responseTask = await startHookRequest { appState.handleAskUserQuestion(event, continuation: $0) }
