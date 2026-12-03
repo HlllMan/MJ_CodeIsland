@@ -1873,7 +1873,11 @@ private struct ProjectNameLink: View {
             .truncationMode(.tail)
             .onTapGesture {
                 if isInteractive, let cwd = cwd {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: cwd))
+                    // Launch Services can wait on a volume while opening a folder.
+                    // Keep that wait off the panel's hook and event queue.
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: cwd))
+                    }
                 }
             }
             .help(isInteractive && cwd != nil ? "\(L10n.shared["open_path"]) \(cwd!)" : "")
