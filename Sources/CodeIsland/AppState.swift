@@ -697,7 +697,8 @@ final class AppState {
         if let resolved = SessionTitleStore.title(for: lookupSessionId, provider: session.source, cwd: session.cwd) {
             sessions[trackedSessionId]?.sessionTitle = resolved.title
             sessions[trackedSessionId]?.sessionTitleSource = resolved.source
-        } else {
+        } else if session.sessionTitleSource != nil || (session.providerSessionId ?? trackedSessionId) != lookupSessionId {
+            // An unresolved lookup can still have a title supplied by a hook.
             sessions[trackedSessionId]?.sessionTitle = nil
             sessions[trackedSessionId]?.sessionTitleSource = nil
         }
@@ -1272,7 +1273,7 @@ final class AppState {
                 sessionId: sessionId,
                 cwd: session.cwd,
                 basePath: FileManager.default.homeDirectoryForCurrentUser.path + "/.qoder/projects",
-                projectEncoder: { $0.claudeProjectDirEncoded() },
+                projectEncoder: { $0.flatStoreProjectDirEncoded() },
                 reader: readRecentFromTranscript(path:)
             )
         case "droid":
@@ -1280,7 +1281,7 @@ final class AppState {
                 sessionId: sessionId,
                 cwd: session.cwd,
                 basePath: FileManager.default.homeDirectoryForCurrentUser.path + "/.factory/sessions",
-                projectEncoder: { $0.claudeProjectDirEncoded() },
+                projectEncoder: { $0.flatStoreProjectDirEncoded() },
                 reader: readRecentFromFactoryTranscript(path:)
             )
         case "codebuddy":
@@ -1431,7 +1432,7 @@ final class AppState {
     private nonisolated static func qoderTranscriptPath(sessionId: String, cwd: String?) -> String? {
         guard let cwd else { return nil }
         let projectPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".qoder/projects/\(cwd.claudeProjectDirEncoded())")
+            .appendingPathComponent(".qoder/projects/\(cwd.flatStoreProjectDirEncoded())")
         let candidates = [
             projectPath.appendingPathComponent("\(sessionId).jsonl").path,
             projectPath.appendingPathComponent("transcript/\(sessionId).jsonl").path
@@ -2399,7 +2400,7 @@ final class AppState {
             pids: findQoderPids(candidatePids: candidatePids),
             basePath: "\(home)/.qoder/projects",
             source: "qoder",
-            projectEncoder: { $0.claudeProjectDirEncoded() },
+            projectEncoder: { $0.flatStoreProjectDirEncoded() },
             transcriptReader: { readRecentFromTranscript(path: $0) }
         )
     }
@@ -2421,7 +2422,7 @@ final class AppState {
             pids: findFactoryPids(candidatePids: candidatePids),
             basePath: "\(home)/.factory/sessions",
             source: "droid",
-            projectEncoder: { $0.claudeProjectDirEncoded() },
+            projectEncoder: { $0.flatStoreProjectDirEncoded() },
             transcriptReader: { readRecentFromFactoryTranscript(path: $0) }
         )
     }
@@ -3375,10 +3376,18 @@ final class AppState {
     }
 }
 
-/// Encode a path the same way Claude Code does for project directory names:
-/// "/" → "-", non-ASCII → "-", spaces → "-"
 extension String {
     func claudeProjectDirEncoded() -> String {
+        // Claude Code replaces each non-ASCII-alphanumeric UTF-16 code unit.
+        String(decoding: utf16.map { unit in
+            switch unit {
+            case 48...57, 65...90, 97...122: return UInt8(unit)
+            default: return UInt8(45)
+            }
+        }, as: UTF8.self)
+    }
+
+    func flatStoreProjectDirEncoded() -> String {
         var result = ""
         for c in self.unicodeScalars {
             if c == "/" || c == " " || c.value > 127 {
@@ -3391,7 +3400,7 @@ extension String {
     }
 
     func appProjectDirEncoded() -> String {
-        let encoded = claudeProjectDirEncoded()
+        let encoded = flatStoreProjectDirEncoded()
         if encoded.hasPrefix("-") {
             return String(encoded.dropFirst())
         }

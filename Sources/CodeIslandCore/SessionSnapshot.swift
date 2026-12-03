@@ -188,6 +188,8 @@ public struct SessionSnapshot {
         return sessionId
     }
 
+    public var cardTitle: String { sessionLabel ?? projectDisplayName }
+
     public var projectDisplayName: String {
         displayName
     }

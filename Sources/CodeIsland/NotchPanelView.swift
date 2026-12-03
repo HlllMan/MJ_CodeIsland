@@ -1836,14 +1836,13 @@ private struct SessionIdentityLine: View {
     let projectColor: Color
     let sessionFontSize: CGFloat
     let sessionColor: Color
-    let dividerColor: Color
 
     private var displaySessionId: String { session.displaySessionId(sessionId: sessionId) }
 
     var body: some View {
         HStack(spacing: 4) {
             ProjectNameLink(
-                name: session.projectDisplayName,
+                name: session.cardTitle,
                 cwd: session.cwd,
                 isInteractive: !session.isRemote,
                 fontSize: projectFontSize,
@@ -1851,28 +1850,10 @@ private struct SessionIdentityLine: View {
             )
             .layoutPriority(2)
 
-            if let sessionLabel = session.sessionLabel {
-                Text("#\(sessionLabel)")
-                    .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(sessionColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-
-                Text("·")
-                    .font(.system(size: sessionFontSize, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(dividerColor)
-
-                Text("#\(shortSessionId(displaySessionId))")
-                    .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(sessionColor.opacity(0.6))
-                    .fixedSize()
-            } else {
-                Text("#\(shortSessionId(displaySessionId))")
-                    .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(sessionColor.opacity(0.6))
-                    .fixedSize()
-            }
+            Text("#\(shortSessionId(displaySessionId))")
+                .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
+                .foregroundStyle(sessionColor.opacity(0.6))
+                .fixedSize()
         }
     }
 }
@@ -1985,7 +1966,7 @@ private struct SessionCard: View {
 
             // Column 2: Content
             VStack(alignment: .leading, spacing: 6) {
-                // Header: project name + optional session label + short ID
+                // Header: session name + short ID
                 HStack(alignment: .center, spacing: 8) {
                     SessionIdentityLine(
                         session: session,
@@ -1993,8 +1974,7 @@ private struct SessionCard: View {
                         projectFontSize: fontSize + 2,
                         projectColor: statusNameColor,
                         sessionFontSize: fontSize,
-                        sessionColor: .white.opacity(0.76),
-                        dividerColor: .white.opacity(0.28)
+                        sessionColor: .white.opacity(0.76)
                     )
                     Spacer(minLength: 8)
 

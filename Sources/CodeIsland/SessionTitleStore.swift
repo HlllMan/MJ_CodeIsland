@@ -16,6 +16,7 @@ enum SessionTitleStore {
         }
     }
 
+    @MainActor
     static func title(for sessionId: String, provider: String, cwd: String? = nil) -> ResolvedSessionTitle? {
         switch provider {
         case "codex":
@@ -45,6 +46,8 @@ enum SessionTitleStore {
 
         let decoder = JSONDecoder()
         let iso8601 = ISO8601DateFormatter()
+        let fractionalISO8601 = ISO8601DateFormatter()
+        fractionalISO8601.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var latestMatch: (updatedAt: Date, title: String)?
 
         for line in indexContents.split(whereSeparator: \.isNewline) {
@@ -57,7 +60,9 @@ enum SessionTitleStore {
                 continue
             }
 
-            let updatedAt = entry.updated_at.flatMap(iso8601.date(from:)) ?? .distantPast
+            let updatedAt = entry.updated_at.flatMap {
+                fractionalISO8601.date(from: $0) ?? iso8601.date(from: $0)
+            } ?? .distantPast
             if let latestMatch, latestMatch.updatedAt > updatedAt {
                 continue
             }
@@ -68,80 +73,92 @@ enum SessionTitleStore {
         return latestMatch?.title
     }
 
+    @MainActor
+    private static let claudeTitles = ClaudeTranscriptTitles()
+
+    @MainActor
     static func claudeTitle(sessionId: String, cwd: String?) -> ResolvedSessionTitle? {
         guard let cwd else { return nil }
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".claude/projects")
+            .appendingPathComponent(cwd.claudeProjectDirEncoded())
+            .appendingPathComponent("\(sessionId).jsonl").path
+        return claudeTitles.title(at: path)
+    }
+}
 
-        let projectDir = cwd.claudeProjectDirEncoded()
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = "\(home)/.claude/projects/\(projectDir)/\(sessionId).jsonl"
+/// Claude transcripts are append-only between compactions. Remember complete
+/// lines already inspected so a hook only has to read the newly appended bytes.
+final class ClaudeTranscriptTitles {
+    private final class Entry {
+        let inode: ino_t
+        var offset: off_t = 0
+        var fileSize: off_t = -1
+        var modified = timespec()
+        var title: ResolvedSessionTitle?
 
-        guard let handle = FileHandle(forReadingAtPath: path) else {
-            return nil
-        }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 65536)
-
-        handle.seek(toFileOffset: 0)
-        let headData = handle.readData(ofLength: Int(readSize))
-
-        let tailData: Data
-        if fileSize > readSize {
-            handle.seek(toFileOffset: fileSize - readSize)
-            tailData = handle.readDataToEndOfFile()
-        } else {
-            tailData = headData
-        }
-
-        guard let head = String(data: headData, encoding: .utf8),
-              let tail = String(data: tailData, encoding: .utf8)
-        else {
-            return nil
-        }
-
-        let tailTitles = latestClaudeTitles(in: tail)
-        let headTitles = latestClaudeTitles(in: head)
-
-        if let customTitle = tailTitles.custom ?? headTitles.custom {
-            return ResolvedSessionTitle(title: customTitle, source: .claudeCustomTitle)
-        }
-        if let aiTitle = tailTitles.ai ?? headTitles.ai {
-            return ResolvedSessionTitle(title: aiTitle, source: .claudeAiTitle)
-        }
-        return nil
+        init(inode: ino_t) { self.inode = inode }
     }
 
-    private static func latestClaudeTitles(in contents: String) -> (custom: String?, ai: String?) {
-        var latestCustomTitle: String?
-        var latestAiTitle: String?
+    private let entries = NSCache<NSString, Entry>()
 
-        for line in contents.split(whereSeparator: \.isNewline) {
-            guard let data = String(line).data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = json["type"] as? String
-            else {
-                continue
+    init() { entries.countLimit = 128 }
+
+    func title(at path: String) -> ResolvedSessionTitle? {
+        guard let file = fopen(path, "r") else { return nil }
+        defer { fclose(file) }
+        var info = stat()
+        guard fstat(fileno(file), &info) == 0 else { return nil }
+
+        let key = path as NSString
+        let entry: Entry
+        if let cached = entries.object(forKey: key), cached.inode == info.st_ino,
+           info.st_size >= cached.fileSize {
+            if info.st_size == cached.fileSize,
+               info.st_mtimespec.tv_sec == cached.modified.tv_sec,
+               info.st_mtimespec.tv_nsec == cached.modified.tv_nsec {
+                return cached.title
             }
+            entry = info.st_size > cached.fileSize ? cached : Entry(inode: info.st_ino)
+        } else {
+            entry = Entry(inode: info.st_ino)
+        }
 
-            switch type {
+        guard fseeko(file, entry.offset, SEEK_SET) == 0 else { return nil }
+        var line: UnsafeMutablePointer<CChar>?
+        var capacity = 0
+        defer { free(line) }
+        while true {
+            let count = getline(&line, &capacity, file)
+            guard count > 0, let line else { break }
+            if line[count - 1] == 10 { entry.offset = ftello(file) }
+
+            // Avoid decoding tool results and chat messages, which can span megabytes.
+            guard strstr(line, #""customTitle""#) != nil || strstr(line, #""aiTitle""#) != nil,
+                  let json = try? JSONSerialization.jsonObject(with: Data(bytes: line, count: count)) as? [String: Any]
+            else { continue }
+
+            switch json["type"] as? String {
             case "custom-title":
                 if let title = trimmedTitle(json["customTitle"]) {
-                    latestCustomTitle = title
+                    entry.title = ResolvedSessionTitle(title: title, source: .claudeCustomTitle)
                 }
-            case "ai-title":
+            case "ai-title" where entry.title?.source != .claudeCustomTitle:
                 if let title = trimmedTitle(json["aiTitle"]) {
-                    latestAiTitle = title
+                    entry.title = ResolvedSessionTitle(title: title, source: .claudeAiTitle)
                 }
             default:
-                continue
+                break
             }
         }
-
-        return (latestCustomTitle, latestAiTitle)
+        guard ferror(file) == 0 else { return nil }
+        entry.fileSize = info.st_size
+        entry.modified = info.st_mtimespec
+        entries.setObject(entry, forKey: key)
+        return entry.title
     }
 
-    private static func trimmedTitle(_ value: Any?) -> String? {
+    private func trimmedTitle(_ value: Any?) -> String? {
         guard let raw = value as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
