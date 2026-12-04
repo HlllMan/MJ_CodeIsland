@@ -668,6 +668,7 @@ final class L10n: ObservableObject {
         "confirm": "CONFIRM",
         "submit": "SUBMIT",
         "open_path": "Open",
+        "open_project_folder": "Open project folder in Finder",
         "copy_session_id": "Copy session ID",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -1318,6 +1319,7 @@ final class L10n: ObservableObject {
         "confirm": "BESTÄTIGEN",
         "submit": "SENDEN",
         "open_path": "Öffnen",
+        "open_project_folder": "Projektordner im Finder öffnen",
         "copy_session_id": "Sitzungs-ID kopieren",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -1968,6 +1970,7 @@ final class L10n: ObservableObject {
         "confirm": "确认",
         "submit": "提交",
         "open_path": "打开",
+        "open_project_folder": "在 Finder 中打开项目文件夹",
         "copy_session_id": "复制会话 ID",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -2618,6 +2621,7 @@ final class L10n: ObservableObject {
         "confirm": "確認",
         "submit": "提交",
         "open_path": "開啟",
+        "open_project_folder": "在 Finder 中打開專案資料夾",
         "copy_session_id": "複製會話 ID",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -3268,6 +3272,7 @@ final class L10n: ObservableObject {
         "confirm": "確認",
         "submit": "送信",
         "open_path": "開く",
+        "open_project_folder": "Finder でプロジェクトフォルダを開く",
         "copy_session_id": "セッション ID をコピー",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -3918,6 +3923,7 @@ final class L10n: ObservableObject {
         "confirm": "확인",
         "submit": "제출",
         "open_path": "열기",
+        "open_project_folder": "Finder에서 프로젝트 폴더 열기",
         "copy_session_id": "세션 ID 복사",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok
@@ -4568,6 +4574,7 @@ final class L10n: ObservableObject {
         "confirm": "ONAYLA",
         "submit": "GÖNDER",
         "open_path": "Aç",
+        "open_project_folder": "Proje klasörünü Finder’da aç",
         "copy_session_id": "Oturum ID Kopyala",
 
         // A question Cursor asked in its own UI (#265): Cursor's app, Grok

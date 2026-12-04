@@ -1,7 +1,7 @@
 import XCTest
 @testable import CodeIsland
 
-/// The project name on a card opens the session's cwd, a path from the hook.
+/// The card’s Finder menu action opens the session’s cwd, a path from the hook.
 /// Handed to NSWorkspace as is, an app bundle or a script there would be
 /// launched instead of shown.
 final class HookFolderTests: XCTestCase {

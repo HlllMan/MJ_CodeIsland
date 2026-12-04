@@ -3151,10 +3151,19 @@ private struct SessionListView: View, Equatable {
         return orderFreeze.apply(desktopOnly ? order.desktopOnly : order.all)
     }
 
-    /// Focus actions for one session: follow it, hide it, or give it a place
-    /// in the page's order without dragging.
     @ViewBuilder
-    private func focusMenu(sessionId: String) -> some View {
+    private func sessionMenu(sessionId: String) -> some View {
+        if showProjectName, let session = appState.sessionRow(for: sessionId)?.snapshot,
+           !session.isRemote, let cwd = session.cwd, cwd.hasPrefix("/") {
+            Button(L10n.shared["open_project_folder"]) {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let folder = HookFolder.openableURL(cwd) {
+                        NSWorkspace.shared.open(folder)
+                    }
+                }
+            }
+            Divider()
+        }
         let entry = focusStore.entry(for: sessionId)
         let isFocused = entry != nil && entry?.isMuted != true
 
@@ -3344,12 +3353,12 @@ private struct SessionListView: View, Equatable {
                             rankNumber: focusStore.entry(for: sessionId)?.rank.map { $0 + 1 },
                             draggingId: $draggingId
                         ) { card }
-                        .contextMenu { focusMenu(sessionId: sessionId) }
+                        .contextMenu { sessionMenu(sessionId: sessionId) }
                         .onDrop(of: [.text], delegate: FocusRowDropDelegate(
                             targetId: sessionId, store: focusStore, draggingId: $draggingId
                         ))
                     } else {
-                        card.contextMenu { focusMenu(sessionId: sessionId) }
+                        card.contextMenu { sessionMenu(sessionId: sessionId) }
                     }
                 }
             }
@@ -4579,8 +4588,6 @@ struct SessionIdentityLine: View, Equatable {
     private struct Shown: Equatable {
         let project: SessionHeadline
         let title: SessionHeadline
-        let cwd: String?
-        let isRemote: Bool
         let gitBranch: String?
         let gitIsWorktree: Bool
         let displaySessionId: String
@@ -4588,8 +4595,6 @@ struct SessionIdentityLine: View, Equatable {
         nonisolated init(_ session: SessionSnapshot, sessionId: String) {
             project = session.cardHeadline(showProjectName: true)
             title = session.cardHeadline(showProjectName: false)
-            cwd = session.cwd
-            isRemote = session.isRemote
             gitBranch = session.gitBranch
             gitIsWorktree = session.gitIsWorktree
             displaySessionId = session.displaySessionId(sessionId: sessionId)
@@ -4615,25 +4620,12 @@ struct SessionIdentityLine: View, Equatable {
         let headline = session.cardHeadline(showProjectName: showProjectName)
         let branch = showGitBranch ? session.gitBranch : nil
         return HStack(spacing: 4) {
-            if showProjectName && session.cwd != nil {
-                ProjectNameLink(
-                    name: headline.text,
-                    cwd: session.cwd,
-                    isInteractive: !session.isRemote,
-                    fontSize: projectFontSize,
-                    color: projectColor
-                )
+            Text(headline.text)
+                .font(.system(size: projectFontSize, weight: .bold, design: .monospaced))
+                .foregroundStyle(projectColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .layoutPriority(2)
-            } else {
-                // Project name hidden: no folder link and no path tooltip either,
-                // or hovering the card would still reveal it.
-                Text(headline.text)
-                    .font(.system(size: projectFontSize, weight: .bold, design: .monospaced))
-                    .foregroundStyle(projectColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(2)
-            }
 
             // The branch and the session title share what the project name
             // leaves them. As two views of one priority in this HStack they
@@ -4681,31 +4673,6 @@ struct SessionIdentityLine: View, Equatable {
                     .fixedSize()
             }
         }
-    }
-}
-
-private struct ProjectNameLink: View {
-    let name: String
-    let cwd: String?
-    let isInteractive: Bool
-    let fontSize: CGFloat
-    let color: Color
-
-    var body: some View {
-        Text(name)
-            .font(.system(size: fontSize, weight: .bold, design: .monospaced))
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .onTapGesture {
-                guard isInteractive, let cwd else { return }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    if let folder = HookFolder.openableURL(cwd) {
-                        NSWorkspace.shared.open(folder)
-                    }
-                }
-            }
-            .help(isInteractive && cwd != nil ? "\(L10n.shared["open_path"]) \(cwd ?? "")" : "")
     }
 }
 

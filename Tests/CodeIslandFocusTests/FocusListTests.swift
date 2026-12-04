@@ -322,7 +322,7 @@ struct FocusListTests {
         let keys = [
             "group_focus", "focus_empty", "focus_add", "focus_remove", "focus_hide",
             "focus_unhide", "focus_priority", "focus_clear_rank", "focus_unranked_hint",
-            "focus_drag_hint",
+            "focus_drag_hint", "open_project_folder",
         ]
         for (lang, table) in L10n.strings {
             for key in keys {
